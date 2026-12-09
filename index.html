@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Expense Tracker</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: system-ui, -apple-system, sans-serif; background: #f4f6f8; color: #222; padding: 24px 16px; }
+  .app { max-width: 640px; margin: 0 auto; }
+  h1 { font-size: 1.6rem; margin-bottom: 4px; }
+  .sub { color: #666; margin-bottom: 20px; }
+  .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 20px; }
+  .card { background: #fff; border-radius: 12px; padding: 14px; box-shadow: 0 1px 4px rgba(0,0,0,.08); }
+  .card .label { font-size: .8rem; color: #888; }
+  .card .value { font-size: 1.3rem; font-weight: 700; margin-top: 4px; }
+  .income .value { color: #16a34a; }
+  .expense .value { color: #dc2626; }
+  form { background: #fff; border-radius: 12px; padding: 16px; box-shadow: 0 1px 4px rgba(0,0,0,.08); margin-bottom: 20px; display: grid; gap: 10px; }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  input, select, button { font: inherit; padding: 10px; border: 1px solid #ddd; border-radius: 8px; }
+  button { background: #2563eb; color: #fff; border: none; cursor: pointer; font-weight: 600; }
+  button:hover { background: #1d4ed8; }
+  .toolbar { display: flex; gap: 8px; margin-bottom: 12px; }
+  .toolbar select { flex: 1; }
+  .toolbar button { background: #fff; color: #dc2626; border: 1px solid #f0c0c0; }
+  ul { list-style: none; }
+  li { background: #fff; border-radius: 10px; padding: 12px 14px; margin-bottom: 8px; display: flex; align-items: center; gap: 10px; box-shadow: 0 1px 3px rgba(0,0,0,.06); }
+  li .dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
+  li .info { flex: 1; min-width: 0; }
+  li .desc { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  li .meta { font-size: .8rem; color: #888; }
+  li .amount { font-weight: 700; }
+  li .amount.pos { color: #16a34a; }
+  li .amount.neg { color: #dc2626; }
+  li .del { background: none; border: none; color: #aaa; font-size: 1.1rem; padding: 4px 8px; cursor: pointer; }
+  li .del:hover { color: #dc2626; }
+  .empty { text-align: center; color: #999; padding: 24px 0; }
+  .bars { background: #fff; border-radius: 12px; padding: 16px; box-shadow: 0 1px 4px rgba(0,0,0,.08); margin-bottom: 20px; }
+  .bar-row { display: grid; grid-template-columns: 90px 1fr 70px; align-items: center; gap: 8px; margin: 6px 0; font-size: .85rem; }
+  .bar-track { background: #eee; border-radius: 6px; height: 10px; overflow: hidden; }
+  .bar-fill { height: 100%; border-radius: 6px; }
+  @media (max-width: 480px) { .cards { grid-template-columns: 1fr; } .row { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="app">
+  <h1>💰 Expense Tracker</h1>
+  <p class="sub">Track income &amp; spending. Data stays in your browser (localStorage).</p>
+
+  <div class="cards">
+    <div class="card income"><div class="label">Income</div><div class="value" id="totalIncome">$0.00</div></div>
+    <div class="card expense"><div class="label">Expenses</div><div class="value" id="totalExpense">$0.00</div></div>
+    <div class="card"><div class="label">Balance</div><div class="value" id="balance">$0.00</div></div>
+  </div>
+
+  <form id="txForm">
+    <div class="row">
+      <input id="desc" type="text" placeholder="Description (e.g. Groceries)" required maxlength="80">
+      <input id="amount" type="number" placeholder="Amount" required min="0.01" step="0.01">
+    </div>
+    <div class="row">
+      <select id="type">
+        <option value="expense">Expense</option>
+        <option value="income">Income</option>
+      </select>
+      <select id="category">
+        <option>Food</option><option>Transport</option><option>Housing</option>
+        <option>Entertainment</option><option>Shopping</option><option>Health</option>
+        <option>Salary</option><option>Other</option>
+      </select>
+    </div>
+    <input id="date" type="date" required>
+    <button type="submit">Add Transaction</button>
+  </form>
+
+  <div class="bars" id="breakdownBox">
+    <strong>Spending by category</strong>
+    <div id="breakdown"></div>
+  </div>
+
+  <div class="toolbar">
+    <select id="filter">
+      <option value="all">All transactions</option>
+      <option value="income">Income only</option>
+      <option value="expense">Expenses only</option>
+    </select>
+    <button id="clearAll" type="button">Clear all</button>
+  </div>
+
+  <ul id="list"></ul>
+  <p class="empty" id="emptyMsg">No transactions yet. Add your first one above.</p>
+</div>
+
+<script>
+const KEY = 'expense-tracker-v1';
+const CATEGORY_COLORS = {
+  Food: '#f59e0b', Transport: '#3b82f6', Housing: '#8b5cf6',
+  Entertainment: '#ec4899', Shopping: '#14b8a6', Health: '#ef4444',
+  Salary: '#22c55e', Other: '#6b7280'
+};
+
+let transactions = load();
+
+function load() {
+  try { return JSON.parse(localStorage.getItem(KEY)) || []; }
+  catch { return []; }
+}
+function save() { localStorage.setItem(KEY, JSON.stringify(transactions)); }
+
+const $ = id => document.getElementById(id);
+const money = n => (n < 0 ? '-$' : '$') + Math.abs(n).toFixed(2);
+
+function render() {
+  const income = transactions.filter(t => t.type === 'income')
+    .reduce((s, t) => s + t.amount, 0);
+  const expense = transactions.filter(t => t.type === 'expense')
+    .reduce((s, t) => s + t.amount, 0);
+  $('totalIncome').textContent = money(income);
+  $('totalExpense').textContent = money(expense);
+  $('balance').textContent = money(income - expense);
+
+  // Category breakdown (expenses only)
+  const byCat = {};
+  transactions.filter(t => t.type === 'expense').forEach(t => {
+    byCat[t.category] = (byCat[t.category] || 0) + t.amount;
+  });
+  const max = Math.max(0, ...Object.values(byCat));
+  const box = $('breakdown');
+  box.innerHTML = '';
+  if (max === 0) {
+    box.innerHTML = '<p style="color:#999;font-size:.85rem;margin-top:6px">No expenses yet.</p>';
+  } else {
+    Object.entries(byCat).sort((a, b) => b[1] - a[1]).forEach(([cat, amt]) => {
+      const row = document.createElement('div');
+      row.className = 'bar-row';
+      row.innerHTML = `<span>${cat}</span>
+        <div class="bar-track"><div class="bar-fill" style="width:${(amt / max * 100).toFixed(1)}%;background:${CATEGORY_COLORS[cat] || '#6b7280'}"></div></div>
+        <span style="text-align:right">${money(amt)}</span>`;
+      box.appendChild(row);
+    });
+  }
+
+  // List
+  const filter = $('filter').value;
+  const shown = transactions
+    .filter(t => filter === 'all' || t.type === filter)
+    .slice().sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id);
+  const list = $('list');
+  list.innerHTML = '';
+  $('emptyMsg').style.display = shown.length ? 'none' : 'block';
+  shown.forEach(t => {
+    const li = document.createElement('li');
+    li.innerHTML = `
+      <span class="dot" style="background:${CATEGORY_COLORS[t.category] || '#6b7280'}"></span>
+      <div class="info">
+        <div class="desc"></div>
+        <div class="meta">${t.category} · ${t.date}</div>
+      </div>
+      <span class="amount ${t.type === 'income' ? 'pos' : 'neg'}">${t.type === 'income' ? '+' : '-'}${money(t.amount)}</span>
+      <button class="del" title="Delete" aria-label="Delete transaction">×</button>`;
+    li.querySelector('.desc').textContent = t.desc;
+    li.querySelector('.del').addEventListener('click', () => {
+      transactions = transactions.filter(x => x.id !== t.id);
+      save(); render();
+    });
+    list.appendChild(li);
+  });
+}
+
+$('txForm').addEventListener('submit', e => {
+  e.preventDefault();
+  transactions.push({
+    id: Date.now(),
+    desc: $('desc').value.trim(),
+    amount: parseFloat($('amount').value),
+    type: $('type').value,
+    category: $('category').value,
+    date: $('date').value
+  });
+  save(); render();
+  e.target.reset();
+  $('date').value = new Date().toISOString().slice(0, 10);
+});
+
+$('filter').addEventListener('change', render);
+$('clearAll').addEventListener('click', () => {
+  if (transactions.length && confirm('Delete all transactions?')) {
+    transactions = []; save(); render();
+  }
+});
+
+$('date').value = new Date().toISOString().slice(0, 10);
+render();
+</script>
+</body>
+</html>
